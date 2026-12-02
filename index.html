@@ -217,6 +217,7 @@ select option { background: #3a1212; }
   <symbol id="i-tv" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M8 2l4 4 4-4"/></symbol>
   <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l2.2 5.3L20 9l-4.4 3.8L17 19l-5-3-5 3 1.4-6.2L4 9l5.8-.7z"/></symbol>
   <symbol id="i-doc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5zM4 20.5A2.5 2.5 0 0 0 6.5 21H20M8 7h8"/></symbol>
   <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="18" cy="12" r="1"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
@@ -305,6 +306,10 @@ select option { background: #3a1212; }
       <div class="results" id="results" aria-label="Résultats de recherche"></div>
     </div>
     <div class="chosen" id="chosen" hidden></div>
+    <div class="row2" id="book-row">
+      <label>Format<select id="f-format"></select></label>
+      <label>Suivi par<select id="f-unit"></select></label>
+    </div>
     <div class="row2" id="season-row">
       <label>Saison en cours<select id="f-season"></select></label>
       <label>Épisodes par saison<input id="f-seasons" placeholder="Ex. 12, 12, 10"></label>
@@ -313,8 +318,8 @@ select option { background: #3a1212; }
     <label>Image (adresse)<input id="f-poster" type="url" maxlength="600" placeholder="Remplie toute seule quand tu choisis un résultat"></label>
     <div style="display:grid;gap:6px"><span class="eyebrow" style="margin:0;font-size:11px;letter-spacing:.14em">Statut</span><div class="seg" id="f-status"></div></div>
     <div class="row2" id="ep-row">
-      <label>Épisodes vus (saison en cours)<input id="f-ep" type="number" min="0" value="0"></label>
-      <label>Épisodes au total<input id="f-eptotal" type="number" min="0" placeholder="?"></label>
+      <label><span id="l-ep">Épisodes vus (saison en cours)</span><input id="f-ep" type="number" min="0" value="0"></label>
+      <label><span id="l-eptotal">Épisodes au total</span><input id="f-eptotal" type="number" min="0" placeholder="?"></label>
     </div>
     <div class="row2">
       <label>Note<select id="f-rating"><option value="0">Pas noté</option><option value="10">10 / 10</option><option value="9">9 / 10</option><option value="8">8 / 10</option><option value="7">7 / 10</option><option value="6">6 / 10</option><option value="5">5 / 10</option><option value="4">4 / 10</option><option value="3">3 / 10</option><option value="2">2 / 10</option><option value="1">1 / 10</option></select></label>
@@ -332,10 +337,19 @@ select option { background: #3a1212; }
 </dialog>
 
 <script>
-const TYPES = { film: ["Films", "Film", "i-film"], serie: ["Séries", "Série", "i-tv"], anime: ["Animés", "Animé", "i-spark"], docu: ["Docus", "Docu", "i-doc"], autre: ["Autres", "Autre", "i-dots"] };
+const TYPES = { film: ["Films", "Film", "i-film"], serie: ["Séries", "Série", "i-tv"], anime: ["Animés", "Animé", "i-spark"], docu: ["Docus", "Docu", "i-doc"], livre: ["Livres & Manga", "Livre / Manga", "i-book"], autre: ["Autres", "Autre", "i-dots"] };
 const SERIAL = new Set(["serie", "anime"]);
 const STATUS = { doing: ["En cours", "i-play"], todo: ["À voir", "i-clock"], done: ["Vus", "i-check"] };
 const STATUS1 = { doing: "En cours", todo: "À voir", done: "Vu" };
+// Livres & Manga : on suit la lecture par chapitre, tome ou page (stockée dans ep / epTotal, comme les épisodes).
+const READ = new Set(["livre"]);
+const READ_STATUS = { doing: "En cours", todo: "À lire", done: "Lu" };
+const FORMATS = { manga: "Manga", webtoon: "Webtoon / Manhwa", manhua: "Manhua", livre: "Livre / Roman", bd: "BD / Comics" };
+const UNITS = { chapitre: ["Chapitres", "ch.", "chapitre"], tome: ["Tomes", "tome", "tome"], page: ["Pages", "p.", "page"] };
+const defaultUnit = (format) => format === "livre" ? "page" : format === "bd" ? "tome" : "chapitre";
+const unitOf = (i) => UNITS[i.unit] ? i.unit : defaultUnit(i.format);
+const tracked = (t) => SERIAL.has(t) || READ.has(t);
+const statusLabel = (s, t) => (READ.has(t) ? READ_STATUS : STATUS1)[s];
 const DAY = 86400000;
 const now0 = Date.now();
 const EXAMPLES = [
@@ -468,6 +482,7 @@ function render() {
   const year = new Date().getFullYear(), yStart = new Date(year, 0, 1).getTime();
   const doneYear = all.filter(i => i.status === "done" && (i.doneAt || i.updated || 0) >= yStart);
   const eps = all.reduce((s, i) => s + (SERIAL.has(i.type) ? progress(i).seen : 0), 0);
+  const chaps = all.reduce((s, i) => s + (READ.has(i.type) && unitOf(i) === "chapitre" ? progress(i).seen : 0), 0);
   const rated = all.filter(i => i.rating);
   const avg = rated.length ? rated.reduce((s, i) => s + i.rating, 0) / rated.length : 0;
   const plat = Object.entries(all.reduce((m, i) => (i.platform && (m[i.platform] = (m[i.platform] || 0) + 1), m), {})).sort((a, b) => b[1] - a[1])[0];
@@ -477,8 +492,8 @@ function render() {
       <circle cx="27" cy="27" r="${R}" fill="none" stroke="#f2c14e" stroke-width="6" stroke-linecap="round" stroke-dasharray="${(C * pct).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 27 27)"/>
       <text x="27" y="32" text-anchor="middle">${avg ? avg.toFixed(1) : "–"}</text></svg>
       <div><b>Note moyenne</b><small>${rated.length} titre${rated.length > 1 ? "s" : ""} noté${rated.length > 1 ? "s" : ""}</small></div></div>
-    <div class="tile"><span class="dot"></span><div><b>${doneYear.length} vu${doneYear.length > 1 ? "s" : ""} en ${year}</b><small>${doneYear.filter(i => i.type === "film").length} film(s) · ${doneYear.filter(i => SERIAL.has(i.type)).length} série(s)</small></div></div>
-    <div class="tile"><span class="dot warn"></span><div><b>${eps} épisodes</b><small>regardés au total</small></div></div>
+    <div class="tile"><span class="dot"></span><div><b>${doneYear.length} vu${doneYear.length > 1 ? "s" : ""} en ${year}</b><small>${doneYear.filter(i => i.type === "film").length} film(s) · ${doneYear.filter(i => SERIAL.has(i.type)).length} série(s) · ${doneYear.filter(i => READ.has(i.type)).length} lu(s)</small></div></div>
+    <div class="tile"><span class="dot warn"></span><div><b>${eps} épisodes</b><small>regardés au total${chaps ? ` · ${chaps} chapitres lus` : ""}</small></div></div>
     <div class="tile"><span class="dot"></span><div><b>${plat ? esc(plat[0]) : "Aucune"}</b><small>plateforme favorite</small></div></div>`;
 
   // Barres : titres touchés par jour sur 7 jours
@@ -509,7 +524,7 @@ function render() {
   $("lib-count").textContent = list.length;
 
   const chips = [];
-  if (!STATUS[view.nav]) chips.push(...[["all", "Tous statuts"], ...Object.entries(STATUS).map(([k, v]) => [k, v[0]])].map(([k, l]) => `<button type="button" class="chip" data-st="${k}" aria-pressed="${view.status === k}">${l}</button>`));
+  if (!STATUS[view.nav]) chips.push(...[["all", "Tous statuts"], ...Object.entries(STATUS).map(([k, v]) => [k, view.nav === "t-livre" ? { todo: "À lire", done: "Lus" }[k] || v[0] : v[0]])].map(([k, l]) => `<button type="button" class="chip" data-st="${k}" aria-pressed="${view.status === k}">${l}</button>`));
   if (!view.nav.startsWith("t-")) chips.push(...[["all", "Tous types"], ...Object.entries(TYPES).map(([k, v]) => [k, v[0]])].map(([k, l]) => `<button type="button" class="chip" data-ty="${k}" aria-pressed="${view.type === k}">${l}</button>`));
   $("filters").innerHTML = chips.join("") + `<select class="sel" id="sort" aria-label="Trier">
       <option value="updated">Récemment modifiés</option><option value="title">Titre A→Z</option><option value="rating">Mieux notés</option><option value="year">Année de sortie</option></select>`;
@@ -534,12 +549,13 @@ function render() {
 function row(i, compact) {
   const el = document.createElement("div");
   el.className = "rowi";
-  const serial = SERIAL.has(i.type);
+  const serial = tracked(i.type), reading = READ.has(i.type);
   const pr = progress(i);
   const pct = pr.total ? Math.min(100, Math.round(100 * pr.seen / pr.total)) : 0;
   const sub = [];
   if (serial && (i.ep || pr.total || i.seasons)) sub.push(`<span class="mini"><i style="width:${pct}%"></i></span><span>${pr.label}</span>`);
-  if (!compact || !serial) sub.push(`<span class="spill ${i.status}">${STATUS1[i.status]}</span>`);
+  if (!compact || !serial) sub.push(`<span class="spill ${i.status}">${statusLabel(i.status, i.type)}</span>`);
+  if (reading && FORMATS[i.format]) sub.push(`<span>${FORMATS[i.format]}</span>`);
   if (i.rating) sub.push(`<span class="stars">★ ${i.rating}/10</span>`);
   if (i.platform) sub.push(`<span>${esc(i.platform)}</span>`);
   if (i.example) sub.push(`<span class="ex">exemple</span>`);
@@ -554,9 +570,10 @@ function row(i, compact) {
   if (img) img.onerror = () => { const t = el.querySelector(".tic"); t.className = "tic"; t.innerHTML = ico((TYPES[i.type] || TYPES.autre)[2]); };
   const acts = el.querySelector(".acts");
   if (!i.example) {
-    if (serial && i.status !== "done") acts.append(pb("+1 épisode", () => plusOne(i), i.status === "doing"));
-    if (i.status === "todo") acts.append(pb("Commencer", () => patch(i, { status: "doing" }), !serial));
-    if (i.status === "doing" && !serial) acts.append(pb("Marquer vu", () => patch(i, { status: "done", doneAt: Date.now() }), true));
+    const pages = reading && unitOf(i) === "page";
+    if (serial && !pages && i.status !== "done") acts.append(pb("+1 " + (reading ? UNITS[unitOf(i)][2] : "épisode"), () => plusOne(i), i.status === "doing"));
+    if (i.status === "todo") acts.append(pb("Commencer", () => patch(i, { status: "doing" }), !serial || pages));
+    if (i.status === "doing" && (!serial || pages)) acts.append(pb(reading ? "Marquer lu" : "Marquer vu", () => patch(i, { status: "done", doneAt: Date.now(), ...(pages && i.epTotal ? { ep: i.epTotal } : {}) }), true));
     if (!compact) acts.append(pb("Modifier", () => openForm(i)));
   }
   return el;
@@ -586,7 +603,8 @@ async function persist(it) {
 function patch(i, ch) { persist({ ...i, ...ch }); }
 function progress(i) {
   const s = Array.isArray(i.seasons) && i.seasons.length ? i.seasons : null;
-  if (!s) return { seen: i.ep || 0, total: i.epTotal || 0, label: `ép. ${i.ep || 0}${i.epTotal ? " / " + i.epTotal : ""}` };
+  const pre = READ.has(i.type) ? UNITS[unitOf(i)][1] : "ép.";
+  if (READ.has(i.type) || !s) return { seen: i.ep || 0, total: i.epTotal || 0, label: `${pre} ${i.ep || 0}${i.epTotal ? " / " + i.epTotal : ""}` };
   const cur = Math.min(Math.max(1, i.season || 1), s.length);
   const before = s.slice(0, cur - 1).reduce((a, b) => a + b, 0);
   const total = s.reduce((a, b) => a + b, 0);
@@ -594,7 +612,7 @@ function progress(i) {
   return { seen: i.status === "done" ? total : before + (i.ep || 0), total, label };
 }
 function plusOne(i) {
-  const s = Array.isArray(i.seasons) && i.seasons.length ? i.seasons : null;
+  const s = !READ.has(i.type) && Array.isArray(i.seasons) && i.seasons.length ? i.seasons : null;
   let ep = (i.ep || 0) + 1, season = i.season || 1, status = "doing";
   if (s) {
     if (ep >= s[season - 1]) { if (season < s.length) { season++; ep = 0; } else { ep = s[season - 1]; status = "done"; } }
@@ -610,7 +628,15 @@ function pickRandom() {
 }
 
 function setStatus(s) { [...$("f-status").children].forEach(b => b.setAttribute("aria-pressed", b.dataset.s === s)); $("f-status").dataset.value = s; }
-function toggleEp() { const s = SERIAL.has($("f-type").value); $("ep-row").hidden = !s; $("season-row").hidden = !s; }
+function toggleEp() {
+  const t = $("f-type").value, r = READ.has(t);
+  $("ep-row").hidden = !tracked(t); $("season-row").hidden = !SERIAL.has(t); $("book-row").hidden = !r;
+  const u = UNITS[$("f-unit").value] || UNITS.chapitre;
+  $("l-ep").textContent = r ? u[0] + (u[2] === "page" ? " lues" : " lus") : "Épisodes vus (saison en cours)";
+  $("l-eptotal").textContent = r ? u[0] + " au total" : "Épisodes au total";
+  [...$("f-status").children].forEach(b => b.textContent = statusLabel(b.dataset.s, t));
+  $("f-platform").placeholder = r ? "Webtoon, Manga Plus, papier, Kindle…" : "Netflix, Crunchyroll, cinéma…";
+}
 function openForm(i) {
   if (!store) return;
   editingId = i ? i.id : null;
@@ -620,7 +646,8 @@ function openForm(i) {
   $("f-platform").value = i?.platform || ""; $("f-note").value = i?.note || "";
   $("f-genres").value = (i?.genres || []).join(", "); $("f-poster").value = i?.poster || "";
   setSeasons(i?.seasons || null, i?.season || 1);
-  lastPick = i ? { existing: true } : null; $("results").innerHTML = ""; $("rhint").textContent = i ? "" : "Tape le titre d'un film, d'une série ou d'un animé.";
+  $("f-format").value = FORMATS[i?.format] ? i.format : "manga"; $("f-unit").value = i ? unitOf(i) : "chapitre";
+  lastPick = i ? { existing: true } : null; $("results").innerHTML = ""; $("rhint").textContent = i ? "" : "Tape le titre d'un film, d'une série ou d'un animé. Pour un livre ou un manga, choisis d'abord le type « Livre / Manga ».";
   setStatus(i?.status || "todo"); toggleEp(); showChosen();
   $("del-btn").hidden = !i; $("del-btn").textContent = "Supprimer"; $("del-btn").dataset.armed = "";
   $("dlg").showModal(); $("f-title").focus();
@@ -628,7 +655,11 @@ function openForm(i) {
 
 Object.entries(TYPES).forEach(([k, v]) => $("f-type").add(new Option(v[1], k)));
 Object.entries(STATUS1).forEach(([k, v]) => { const b = document.createElement("button"); b.type = "button"; b.dataset.s = k; b.textContent = v; b.onclick = () => setStatus(k); $("f-status").append(b); });
+Object.entries(FORMATS).forEach(([k, v]) => $("f-format").add(new Option(v, k)));
+Object.entries(UNITS).forEach(([k, v]) => $("f-unit").add(new Option(v[0], k)));
 $("f-type").onchange = toggleEp;
+$("f-format").onchange = () => { $("f-unit").value = defaultUnit($("f-format").value); $("f-unit").onchange(); };
+$("f-unit").onchange = () => { const t = lastPick?.book?.[$("f-unit").value]; if (t) $("f-eptotal").value = t; toggleEp(); };
 ["b-add", "dock-add"].forEach(id => $(id).onclick = () => openForm(null));
 ["b-random", "dock-random"].forEach(id => $(id).onclick = pickRandom);
 $("b-search").onclick = () => $("q").focus();
@@ -646,7 +677,9 @@ $("form").addEventListener("submit", (e) => {
     genres: $("f-genres").value.split(",").map(g => g.trim()).filter(Boolean),
     poster: /^https:\/\//.test($("f-poster").value.trim()) ? $("f-poster").value.trim() : "",
     seasons: SERIAL.has($("f-type").value) ? parseSeasons($("f-seasons").value) : null,
-    season: SERIAL.has($("f-type").value) ? +$("f-season").value || 1 : null });
+    season: SERIAL.has($("f-type").value) ? +$("f-season").value || 1 : null,
+    format: READ.has($("f-type").value) ? $("f-format").value : null,
+    unit: READ.has($("f-type").value) ? $("f-unit").value : null });
   clearTimeout(searchTimer); searchSeq++;
   $("dlg").close();
 });
@@ -657,12 +690,15 @@ $("del-btn").onclick = async () => {
   try { await store.remove(id); } catch {}
 };
 
-/* ---------- Recherche : AniList (animés), TVmaze (séries), IMDb (films) ---------- */
+/* ---------- Recherche : AniList (animés, manga), TVmaze (séries), IMDb (films), Open Library / Google Books (livres) ---------- */
 const GENRE_FR = { Action: "Action", Adventure: "Aventure", Comedy: "Comédie", Drama: "Drame", Fantasy: "Fantasy", Horror: "Horreur", Mystery: "Mystère",
   Romance: "Romance", "Sci-Fi": "Science-fiction", "Science-Fiction": "Science-fiction", "Slice of Life": "Tranche de vie", Sports: "Sport", Sport: "Sport",
   Supernatural: "Surnaturel", Thriller: "Thriller", Psychological: "Psychologique", Music: "Musique", Mecha: "Mecha", Crime: "Policier", Family: "Famille",
   History: "Histoire", War: "Guerre", Western: "Western", Documentary: "Documentaire", Ecchi: "Ecchi", "Mahou Shoujo": "Magical girl", Legal: "Judiciaire",
-  Medical: "Médical", Espionage: "Espionnage", Food: "Cuisine", Nature: "Nature", Children: "Jeunesse", Anime: "Animé" };
+  Medical: "Médical", Espionage: "Espionnage", Food: "Cuisine", Nature: "Nature", Children: "Jeunesse", Anime: "Animé",
+  Fiction: "Fiction", "Juvenile Fiction": "Jeunesse", "Young Adult Fiction": "Young adult", "Comics & Graphic Novels": "BD & romans graphiques",
+  Biography: "Biographie", "Biography & Autobiography": "Biographie", "Science Fiction": "Science-fiction", Poetry: "Poésie", Philosophy: "Philosophie",
+  Shounen: "Shōnen", Shoujo: "Shōjo", Seinen: "Seinen", Josei: "Josei", "Boys Love": "Boys love", "Girls Love": "Girls love" };
 const fr = (g) => GENRE_FR[g] || g;
 let lastPick = null, searchSeq = 0, searchTimer = null;
 
@@ -746,6 +782,56 @@ async function searchWiki(q) {
         genres: [], poster: p.thumbnail?.source || "", info: d };
     });
 }
+// Manga, webtoons (manhwa) et manhua : AniList puis MyAnimeList. Les livres : Open Library et Google Books.
+const bookFormat = (country, fmt) => /NOVEL/i.test(fmt) ? "livre" : country === "KR" ? "webtoon" : country === "CN" || country === "TW" ? "manhua" : "manga";
+const bookInfo = (b) => [FORMATS[b.format], b.chapters && b.chapters + " ch.", b.volumes && b.volumes + " tomes", b.pages && b.pages + " p."].filter(Boolean).join(" · ");
+async function searchAniListManga(q) {
+  const query = `query($q:String){Page(perPage:6){media(search:$q,type:MANGA,sort:SEARCH_MATCH){id format chapters volumes countryOfOrigin genres startDate{year} title{romaji english} coverImage{large medium}}}}`;
+  const r = await fetch("https://graphql.anilist.co", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ query, variables: { q } }) });
+  if (!r.ok) throw new Error("anilist " + r.status);
+  const j = await r.json();
+  return (j.data?.Page?.media || []).map(m => {
+    const book = { format: bookFormat(m.countryOfOrigin, m.format), chapitre: m.chapters || null, tome: m.volumes || null, chapters: m.chapters, volumes: m.volumes };
+    return { src: "AniList", type: "livre", book, title: m.title.english || m.title.romaji, alt: m.title.english && m.title.romaji !== m.title.english ? m.title.romaji : "",
+      year: m.startDate?.year || null, genres: (m.genres || []).map(fr), poster: m.coverImage?.large || m.coverImage?.medium || "", info: bookInfo(book) || "en cours de parution" };
+  });
+}
+async function searchJikanManga(q) {
+  const r = await fetch("https://api.jikan.moe/v4/manga?limit=6&sfw=true&q=" + encodeURIComponent(q));
+  if (!r.ok) throw new Error("jikan " + r.status);
+  const j = await r.json();
+  return (j.data || []).map(m => {
+    const format = { Manhwa: "webtoon", Manhua: "manhua", Novel: "livre", "Light Novel": "livre" }[m.type] || "manga";
+    const book = { format, chapitre: m.chapters || null, tome: m.volumes || null, chapters: m.chapters, volumes: m.volumes };
+    return { src: "MyAnimeList", type: "livre", book, title: m.title_english || m.title, alt: m.title_english && m.title !== m.title_english ? m.title : "",
+      year: m.published?.prop?.from?.year || null, genres: [...(m.genres || []), ...(m.demographics || []), ...(m.themes || [])].map(g => fr(g.name)).slice(0, 6),
+      poster: m.images?.jpg?.large_image_url || m.images?.jpg?.image_url || "", info: bookInfo(book) || "en cours de parution" };
+  });
+}
+async function searchOpenLibrary(q) {
+  const r = await fetch("https://openlibrary.org/search.json?limit=6&fields=key,title,author_name,first_publish_year,cover_i,number_of_pages_median,subject&q=" + encodeURIComponent(q));
+  if (!r.ok) throw new Error("openlibrary " + r.status);
+  const j = await r.json();
+  return (j.docs || []).map(d => {
+    const book = { format: "livre", page: d.number_of_pages_median || null, pages: d.number_of_pages_median };
+    return { src: "Open Library", type: "livre", book, title: d.title, year: d.first_publish_year || null,
+      genres: (d.subject || []).filter(g => g.length < 22 && !/[:(]/.test(g)).slice(0, 3).map(fr),
+      poster: d.cover_i ? `https://covers.openlibrary.org/b/id/${d.cover_i}-L.jpg` : "",
+      info: [d.author_name?.slice(0, 2).join(", "), bookInfo({ pages: book.pages })].filter(Boolean).join(" · ") };
+  });
+}
+async function searchGoogleBooks(q) {
+  const r = await fetch("https://www.googleapis.com/books/v1/volumes?maxResults=6&printType=books&q=" + encodeURIComponent(q));
+  if (!r.ok) throw new Error("googlebooks " + r.status);
+  const j = await r.json();
+  return (j.items || []).map(({ volumeInfo: v }) => {
+    const comic = (v.categories || []).some(c => /comic|graphic|manga/i.test(c));
+    const book = { format: comic ? "bd" : "livre", page: v.pageCount || null, pages: v.pageCount };
+    const img = (v.imageLinks?.thumbnail || v.imageLinks?.smallThumbnail || "").replace(/^http:/, "https:").replace(/&edge=curl/, "");
+    return { src: "Google Books", type: "livre", book, title: v.title + (v.subtitle && v.title.length < 40 ? " : " + v.subtitle : ""), year: +(v.publishedDate || "").slice(0, 4) || null,
+      genres: (v.categories || []).map(fr).slice(0, 3), poster: img, info: [v.authors?.slice(0, 2).join(", "), bookInfo({ pages: book.pages })].filter(Boolean).join(" · ") };
+  });
+}
 async function seasonsFromTVmaze(id) {
   const r = await fetch(`https://api.tvmaze.com/shows/${id}/episodes`);
   const eps = await r.json();
@@ -758,7 +844,9 @@ async function runSearch(q) {
   const seq = ++searchSeq, type = $("f-type").value;
   // Toutes les sources partent en même temps ; chaque réponse s'affiche dès qu'elle arrive,
   // et une source qui traîne plus de 6 s est abandonnée.
-  const sources = [
+  const sources = READ.has(type) ? [
+    ["AniList", searchAniListManga], ["MyAnimeList", searchJikanManga], ["Open Library", searchOpenLibrary], ["Google Books", searchGoogleBooks],
+  ] : [
     ["AniList", searchAniList], ["MyAnimeList", searchJikan], ["TVmaze", searchTVmaze],
     ["IMDb", (s) => searchIMDb(s, ["movie", "tvMovie", "video", "tvSeries", "tvMiniSeries", "tvSpecial"])], ["Apple TV", searchITunes], ["Wikipédia", searchWiki],
   ];
@@ -770,13 +858,13 @@ async function runSearch(q) {
     if (seq !== searchSeq) return;
     const seen = new Set(), res = [];
     const all = got.flatMap(x => x || []);
-    const rank = (r) => (r.type === type ? 0 : 2) + (r.src === "Wikipédia" ? 1 : 0) + (r.poster ? 0 : 0.5);
+    const rank = (r) => (r.type === type ? 0 : 2) + (r.src === "Wikipédia" ? 1 : 0) + (r.poster ? 0 : 0.5) + (r.src === "Google Books" ? 0.2 : 0);
     [...all].sort((x, y) => rank(x) - rank(y)).forEach(r => {
       const key = r.title.toLowerCase().normalize("NFD").replace(/[^a-z0-9]/g, "") + "|" + (r.year || "");
       if (seen.has(key)) return; seen.add(key); res.push(r);
     });
     res.splice(14);
-    $("rhint").textContent = res.length ? (pending ? "Choisis le bon titre… (d'autres résultats arrivent)" : "Choisis le bon titre pour remplir l'image, les genres et les épisodes.")
+    $("rhint").textContent = res.length ? (pending ? "Choisis le bon titre… (d'autres résultats arrivent)" : (READ.has(type) ? "Choisis le bon titre pour remplir l'image, les genres et le nombre de chapitres." : "Choisis le bon titre pour remplir l'image, les genres et les épisodes."))
       : pending ? "Recherche…" : failures === sources.length ? "Aucune source de recherche ne répond. Vérifie ta connexion, ou remplis les champs à la main."
       : "Aucun résultat. Essaie le titre original ou anglais.";
     if (!pending) $("rhint").textContent += " Sources : " + sources.map(([n], k) => n + (state[k] === "ok" ? " ✓" : " ✗")).join(", ") + ".";
@@ -806,6 +894,12 @@ async function choose(r) {
   if (r.type) $("f-type").value = r.type;
   $("f-genres").value = r.genres.join(", ");
   $("f-poster").value = r.poster || "";
+  if (r.book) {
+    $("f-format").value = r.book.format; $("f-unit").value = defaultUnit(r.book.format);
+    if (!r.book[$("f-unit").value]) $("f-unit").value = ["chapitre", "tome", "page"].find(u => r.book[u]) || $("f-unit").value;
+    $("f-eptotal").value = r.book[$("f-unit").value] || "";
+    setSeasons(null, 1); toggleEp(); showChosen(); return;
+  }
   let seasons = r.seasons || null;
   if (r.tvmaze) { $("rhint").textContent = "Récupération des saisons…"; try { seasons = await seasonsFromTVmaze(r.tvmaze); } catch {} $("rhint").textContent = ""; }
   setSeasons(seasons, 1);
@@ -817,7 +911,7 @@ function showChosen() {
   const box = $("chosen");
   box.hidden = !p;
   if (!p) return;
-  const seasons = parseSeasons($("f-seasons").value);
+  const seasons = SERIAL.has($("f-type").value) ? parseSeasons($("f-seasons").value) : null;
   box.innerHTML = `<img src="${esc(p)}" alt=""><div><b>${esc(t)}</b>${esc($("f-genres").value)}${seasons ? `<br>${seasons.length} saison${seasons.length > 1 ? "s" : ""} · ${seasons.reduce((a, b) => a + b, 0)} épisodes` : ""}</div>`;
   box.querySelector("img").onerror = () => { box.hidden = true; };
 }
